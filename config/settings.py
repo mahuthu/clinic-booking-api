@@ -111,6 +111,10 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "UNAUTHENTICATED_USER": None,
+    # Booking is public and can trigger paid SMS, so it is rate limited per IP.
+    # Behind nginx, the client IP comes from X-Forwarded-For (one trusted proxy hop).
+    "NUM_PROXIES": int(os.environ["NUM_PROXIES"]) if os.environ.get("NUM_PROXIES") else None,
+    "DEFAULT_THROTTLE_RATES": {"booking": os.environ.get("BOOKING_RATE_LIMIT", "20/hour")},
 }
 
 SPECTACULAR_SETTINGS = {
@@ -132,6 +136,9 @@ EMAIL_NOTIFICATION_BACKEND = os.environ.get("EMAIL_NOTIFICATION_BACKEND", "conso
 CLINIC_NAME = os.environ.get("CLINIC_NAME", "Savannah Clinic")
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 BREVO_SENDER_EMAIL = os.environ.get("BREVO_SENDER_EMAIL", "")
+SAVVY_API_KEY = os.environ.get("SAVVY_API_KEY", "")
+SAVVY_PARTNER_ID = os.environ.get("SAVVY_PARTNER_ID", "")
+SAVVY_SENDER_ID = os.environ.get("SAVVY_SENDER_ID", "")
 NOTIFICATION_TIMEOUT_SECONDS = 5
 
 LOGGING = {

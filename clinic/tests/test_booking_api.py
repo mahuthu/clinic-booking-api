@@ -244,3 +244,25 @@ class TestPatientAppointments:
 def test_health_and_docs(api):
     assert api.get("/health").status_code == 200
     assert api.get(reverse("schema")).status_code == 200
+
+
+@pytest.mark.django_db
+def test_savvy_backend_sends_expected_payload(settings, doctor, monday):
+    from clinic.services.notifications import SavvySmsBackend
+
+    settings.SAVVY_API_KEY, settings.SAVVY_PARTNER_ID, settings.SAVVY_SENDER_ID = "k", "1", "SENDER"
+    with mock.patch("clinic.services.notifications.requests.post") as post:
+        post.return_value.json.return_value = {"responses": [{"response-code": 200}]}
+        SavvySmsBackend().send_sms("+254712345678", "hello")
+    payload = post.call_args.kwargs["json"]
+    assert payload == {"apikey": "k", "partnerID": "1", "shortcode": "SENDER", "mobile": "254712345678",
+                       "message": "hello"}
+
+
+def test_savvy_backend_raises_on_gateway_rejection(settings):
+    from clinic.services.notifications import SavvySmsBackend
+
+    with mock.patch("clinic.services.notifications.requests.post") as post:
+        post.return_value.json.return_value = {"responses": [{"response-code": 1004, "response-description": "Low bulk credits"}]}
+        with pytest.raises(RuntimeError, match="Low bulk credits"):
+            SavvySmsBackend().send_sms("+254712345678", "hello")

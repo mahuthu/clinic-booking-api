@@ -3,6 +3,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from clinic.errors import NotFound
@@ -59,6 +60,9 @@ class DoctorAvailabilityView(APIView):
 
 
 class AppointmentCreateView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "booking"
+
     @extend_schema(request=BookAppointmentSerializer, responses={201: BookedAppointmentSerializer})
     def post(self, request):
         payload = BookAppointmentSerializer(data=request.data)

@@ -73,10 +73,28 @@ class BrevoEmailBackend:
 
 
 class SavvySmsBackend:
-    """Placeholder until the provider's API details are confirmed. Falls back to logging."""
+    """Bulk SMS via Savvy (https://sms.savvybulksms.com), a Celcom-style iSMS gateway."""
+
+    url = "https://sms.savvybulksms.com/api/services/sendsms/"
 
     def send_sms(self, phone, body):
-        raise NotImplementedError("Savvy SMS API integration is not configured yet.")
+        response = requests.post(
+            self.url,
+            json={
+                "apikey": settings.SAVVY_API_KEY,
+                "partnerID": settings.SAVVY_PARTNER_ID,
+                "shortcode": settings.SAVVY_SENDER_ID,
+                "mobile": phone.lstrip("+"),  # gateway expects 2547XXXXXXXX
+                "message": body,
+            },
+            timeout=settings.NOTIFICATION_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        # The gateway can answer HTTP 200 with a per-message failure code inside the body.
+        for item in (response.json() or {}).get("responses", []):
+            code = item.get("response-code", item.get("respose-code"))
+            if code not in (None, 200, "200"):
+                raise RuntimeError(f"Savvy SMS rejected message: {item.get('response-description', code)}")
 
 
 def _mask(value: str) -> str:
