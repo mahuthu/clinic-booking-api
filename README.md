@@ -80,7 +80,9 @@ the constraint is the safety net that makes the rule actually true.
 | Cancelling within the hour | **Allowed**, any time before the appointment starts | Appointments are not prepaid; we can't compel attendance. A late cancellation still frees the slot and beats a no-show. |
 | Cancel an already-cancelled appointment | `409 Conflict` | Brief requirement. |
 | Reschedule a cancelled appointment | `409 Conflict` | Brief requirement. |
-| Reschedule mechanics | **Update the existing appointment in place** | Keeps one stable appointment ID the patient and clinic can refer to. *Trade-off:* the previous time is not kept; an audit log is the natural next step (1.7). |
+| Reschedule mechanics | **Update the existing appointment in place** | Keeps one stable appointment ID the patient and clinic can refer to. *Trade-off:* the previous time is not kept; an audit log is the natural next step (1.8). |
+| Booking horizon | At most **90 days** ahead (configurable) | Catches typos like year 2207 and keeps schedules realistic. |
+| Phone numbers | **Kenyan numbers only**, normalised to `+254…` | Phone is the patient's identity, so `0712…` and `+254 712…` must match. |
 | Timezone | All times are **Africa/Nairobi**, stored timezone-aware | Cloud servers usually run on UTC; naive times would be 3 hours off. |
 | Slot alignment | Start must fall on a slot boundary of the doctor's working block | Prevents a booking at 09:10 that blocks two slots. |
 
@@ -101,21 +103,138 @@ and storing passwords is a liability for a small clinic.
 *Trade-off:* a lost token means the patient calls the clinic to cancel. Acceptable for
 this scope; OTP-by-SMS would replace it as the system grows.
 
-### 1.7 Deliberately out of scope (and how it grows)
+**How a patient keeps hold of their appointment.** Two values, with different jobs:
+
+| | Purpose | Secret? |
+|---|---|---|
+| `id` (UUID) | *Which* appointment | No, but unguessable |
+| `manage_token` | Proves *ownership*; sent as the `X-Manage-Token` header to cancel/reschedule | Yes — returned once, stored only as a SHA-256 hash |
+
+I chose this over a **browser session** because patients book on one device and cancel on
+another, clear cookies, or come through a receptionist — and the API should serve a web
+page, USSD or a front-desk app equally. A token works for all of them; a session cookie
+only works in one browser.
+
+### 1.7 Notifications
+
+- **SMS is the primary channel** (phone is required; email is optional). The booking
+  confirmation SMS is how the patient receives their reference and manage code.
+- **Sent after the database commit, never inside it.** A provider outage is logged and
+  never rolls back or fails a booking.
+- **Pluggable backends** chosen by environment variable: `console` (logs only — the
+  default, and always used in tests), Brevo for email, and an SMS provider.
+- **No links in SMS.** Without a registered sender ID, messages go out on the provider's
+  shared sender, where carriers filter links more aggressively. A branded sender ID needs
+  registration with the network operator and is a go-live task, not a code task.
+- **Personal data is masked in logs** (last 3 characters only).
+
+### 1.8 Deliberately out of scope (and how it grows)
 
 - **Services with different durations** (15-min review, 60-min procedure) — would change
   slots from fixed 30-min units to variable-length intervals. Kept out to match the brief.
-- **Staff/admin auth** — doctors and schedules are managed via Django admin for now.
-- **Notifications** (SMS confirmations/reminders, e.g. Africa's Talking) — the manage
-  token flow is designed for it.
-- **Audit log** of reschedules/cancellations — for clinical record-keeping.
+- **Staff/admin auth** — doctors, hours and leave are managed in Django admin for now.
+- **Reminders** (e.g. SMS the day before) — needs a scheduler/queue (Celery, cron).
+- **Audit log** of reschedules/cancellations — the trade-off of rescheduling in place.
 - **Multiple clinics/branches** — add a `Clinic` model above `Doctor`.
+- **Rate limiting** on booking — public, unauthenticated endpoints invite abuse.
 
 ---
 
 ## Section 2 — API
 
-_To be completed._
+Interactive docs (Swagger) are served at **`/docs/`**; the OpenAPI schema at `/schema/`.
+
+| Method | Path | Purpose | Success |
+|---|---|---|---|
+| `GET` | `/doctors` | List active doctors | 200 |
+| `GET` | `/doctors/{id}/availability?date=YYYY-MM-DD` | Free 30-min slots | 200 |
+| `POST` | `/appointments` | Book a slot | 201 |
+| `PATCH` | `/appointments/{id}/cancel` | Cancel with a reason (token required) | 200 |
+| `PATCH` | `/appointments/{id}/reschedule` | Move to a new slot (token required) | 200 |
+| `GET` | `/patients/{id}/appointments` | *Bonus:* upcoming bookings, soonest first | 200 |
+| `GET` | `/health` | Liveness + DB check, used by the host | 200 |
+
+### Example
+
+```bash
+# 1. See free slots
+curl "$URL/doctors/1/availability?date=2027-01-05"
+
+# 2. Book one
+curl -X POST "$URL/appointments" -H "Content-Type: application/json" -d '{
+  "doctor_id": 1, "start": "2027-01-05T09:00:00+03:00",
+  "full_name": "Jane Wanjiku", "phone": "0712345678", "email": "jane@example.com"
+}'
+# -> 201 {"id": "...", "status": "booked", "manage_token": "Xk2...", ...}
+
+# 3. Cancel it
+curl -X PATCH "$URL/appointments/<id>/cancel" -H "X-Manage-Token: <token>" \
+     -H "Content-Type: application/json" -d '{"reason": "Feeling better"}'
+```
+
+### Errors
+
+Every error has the same shape, so a client can branch on `code`:
+
+```json
+{"error": {"code": "insufficient_notice",
+           "message": "Appointments must be booked at least 60 minutes in advance."}}
+```
+
+| Status | When | Example `code` |
+|---|---|---|
+| 400 | Invalid input or a time that can never be booked | `validation_error`, `slot_in_past`, `insufficient_notice`, `outside_working_hours`, `doctor_unavailable` |
+| 403 | Missing or wrong manage token | `invalid_token` |
+| 404 | Unknown doctor, appointment or patient | `not_found` |
+| 409 | Conflicts with current state | `slot_taken`, `already_cancelled`, `appointment_past` |
+
+*Decision:* "slot already taken" is **409**, not 400 — the request was valid, it lost to
+another booking. Outside-hours or on-leave is **400** — retrying will never succeed.
+
+### Code layout
+
+```
+config/            settings (all from environment), URLs
+clinic/
+  models.py        Doctor, WorkingHours, TimeOff, Patient, Appointment
+  services/
+    availability.py   slot generation
+    booking.py        book / cancel / reschedule rules (all business logic)
+    notifications.py  SMS + email, sent after commit
+  serializers.py   request validation and response shapes
+  views.py         thin HTTP layer
+  exceptions.py    single error format
+  phone.py         Kenyan phone normalisation
+  management/commands/seed_clinic.py   5 doctors with varied hours and a leave day
+  tests/           pytest suite
+```
+
+Views only parse input and shape output; every rule lives in `services/`, so it is tested
+directly and could be reused by a USSD or admin interface.
+
+### Tests
+
+49 tests covering slot generation, every booking rule, cancel/reschedule state changes,
+token checks, the 1-hour rule, phone normalisation and notification failure handling.
+Run against both SQLite and PostgreSQL (92% coverage).
+
+**Concurrency, verified manually:** 10 simultaneous requests for the same slot against
+gunicorn (4 workers) + PostgreSQL returned exactly one `201` and nine `409`s.
+
+### Run locally
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env            # DEBUG=1, SQLite by default
+set -a; source .env; set +a
+python manage.py migrate
+python manage.py seed_clinic    # 5 doctors, varied hours, lunch breaks, a leave day
+python manage.py runserver      # http://127.0.0.1:8000/docs/
+pytest                          # run the test suite
+```
+
+Use PostgreSQL by setting `DATABASE_URL=postgres://user:pass@host:5432/db`.
 
 ## Section 3 — Deployment & CI/CD
 
