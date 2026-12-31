@@ -1,0 +1,111 @@
+"""Patient notifications (SMS first, email optional).
+
+Messages are sent only after the database transaction commits, and a failing provider
+never undoes a booking: the error is logged and the API response is unaffected.
+Backends are chosen by settings so tests and local runs never send real messages.
+"""
+import logging
+
+import requests
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+
+# --- Message content -----------------------------------------------------------
+def _when(appointment) -> str:
+    return timezone.localtime(appointment.start).strftime("%a %d %b %Y, %H:%M")
+
+
+def build_message(event: str, appointment, raw_token: str | None = None) -> tuple[str, str]:
+    """Return (subject, body). Plain text, no links: shared SMS sender IDs filter links."""
+    clinic = settings.CLINIC_NAME
+    ref = str(appointment.id)
+    who = appointment.doctor.name
+    if event == "booked":
+        subject = f"{clinic}: appointment confirmed"
+        body = (
+            f"{clinic}: your appointment with {who} is confirmed for {_when(appointment)}. "
+            f"Ref: {ref}. Manage code: {raw_token}. Keep this code to cancel or reschedule."
+        )
+    elif event == "rescheduled":
+        subject = f"{clinic}: appointment rescheduled"
+        body = f"{clinic}: your appointment with {who} has moved to {_when(appointment)}. Ref: {ref}."
+    elif event == "cancelled":
+        subject = f"{clinic}: appointment cancelled"
+        body = f"{clinic}: your appointment with {who} on {_when(appointment)} is cancelled. Ref: {ref}."
+    else:
+        raise ValueError(f"Unknown notification event: {event}")
+    return subject, body
+
+
+# --- Backends --------------------------------------------------------------------
+class ConsoleBackend:
+    """Logs instead of sending. Default for local development and always used in tests."""
+
+    def send_sms(self, phone, body):
+        logger.info("SMS (not sent) to %s: %s", _mask(phone), body)
+
+    def send_email(self, email, name, subject, body):
+        logger.info("Email (not sent) to %s: %s", _mask(email), subject)
+
+
+class BrevoEmailBackend:
+    """Transactional email via Brevo's HTTP API (https://developers.brevo.com)."""
+
+    url = "https://api.brevo.com/v3/smtp/email"
+
+    def send_email(self, email, name, subject, body):
+        response = requests.post(
+            self.url,
+            headers={"api-key": settings.BREVO_API_KEY, "accept": "application/json"},
+            json={
+                "sender": {"name": settings.CLINIC_NAME, "email": settings.BREVO_SENDER_EMAIL},
+                "to": [{"email": email, "name": name}],
+                "subject": subject,
+                "textContent": body,
+            },
+            timeout=settings.NOTIFICATION_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+
+
+class SavvySmsBackend:
+    """Placeholder until the provider's API details are confirmed. Falls back to logging."""
+
+    def send_sms(self, phone, body):
+        raise NotImplementedError("Savvy SMS API integration is not configured yet.")
+
+
+def _mask(value: str) -> str:
+    """Keep personal data out of logs (Data Protection Act): show only the last 3 characters."""
+    return f"***{value[-3:]}" if value else ""
+
+
+def _sms_backend():
+    return {"savvy": SavvySmsBackend}.get(settings.SMS_BACKEND, ConsoleBackend)()
+
+
+def _email_backend():
+    return {"brevo": BrevoEmailBackend}.get(settings.EMAIL_NOTIFICATION_BACKEND, ConsoleBackend)()
+
+
+# --- Dispatch --------------------------------------------------------------------
+def send_notifications(event: str, appointment, raw_token: str | None = None) -> None:
+    subject, body = build_message(event, appointment, raw_token)
+    patient = appointment.patient
+    try:
+        _sms_backend().send_sms(patient.phone, body)
+    except Exception:
+        logger.exception("SMS notification failed for appointment %s (%s)", appointment.id, event)
+    if patient.email:
+        try:
+            _email_backend().send_email(patient.email, patient.full_name, subject, body)
+        except Exception:
+            logger.exception("Email notification failed for appointment %s (%s)", appointment.id, event)
+
+
+def notify_after_commit(event: str, appointment, raw_token: str | None = None) -> None:
+    transaction.on_commit(lambda: send_notifications(event, appointment, raw_token))

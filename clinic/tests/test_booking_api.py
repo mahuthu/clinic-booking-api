@@ -1,0 +1,246 @@
+from datetime import timedelta
+from unittest import mock
+
+import pytest
+from django.db import IntegrityError, transaction
+from django.urls import reverse
+
+from clinic.models import Appointment, Patient, TimeOff
+
+from .conftest import at
+
+BOOK = "/appointments"
+
+
+def book(api, doctor, start, payload, **extra):
+    return api.post(BOOK, {"doctor_id": doctor.id, "start": start.isoformat(), **payload, **extra}, format="json")
+
+
+def availability(api, doctor, day):
+    resp = api.get(f"/doctors/{doctor.id}/availability", {"date": day.isoformat()})
+    assert resp.status_code == 200, resp.data
+    return [s["start"] for s in resp.data["slots"]]
+
+
+@pytest.mark.django_db
+class TestBook:
+    def test_books_a_free_slot(self, api, doctor, monday, patient_payload):
+        resp = book(api, doctor, at(monday, 9), patient_payload)
+        assert resp.status_code == 201, resp.data
+        assert resp.data["status"] == "booked"
+        assert resp.data["start"] == at(monday, 9).isoformat()
+        assert len(resp.data["manage_token"]) >= 20
+        assert "phone" not in resp.data  # contact details are never echoed
+        assert at(monday, 9).isoformat() not in availability(api, doctor, monday)
+
+    def test_same_slot_cannot_be_booked_twice(self, api, doctor, monday, patient_payload):
+        assert book(api, doctor, at(monday, 9), patient_payload).status_code == 201
+        other = {"full_name": "John Otieno", "phone": "0722000000"}
+        resp = book(api, doctor, at(monday, 9), other)
+        assert resp.status_code == 409
+        assert resp.data["error"]["code"] == "slot_taken"
+
+    def test_database_rejects_double_booking_even_if_checks_are_bypassed(self, doctor, monday):
+        """Simulates the race where two requests both pass validation."""
+        patient = Patient.objects.create(full_name="A", phone="+254711111111")
+        first = Appointment(doctor=doctor, patient=patient, start=at(monday, 9), end=at(monday, 9, 30))
+        first.issue_token()
+        first.save()
+        second = Appointment(doctor=doctor, patient=patient, start=at(monday, 9), end=at(monday, 9, 30))
+        second.issue_token()
+        with pytest.raises(IntegrityError), transaction.atomic():
+            second.save()
+
+    def test_race_loser_gets_409_not_500(self, api, doctor, monday, patient_payload):
+        """Both requests pass validation (as concurrent ones would); the DB constraint decides."""
+        assert book(api, doctor, at(monday, 9), patient_payload).status_code == 201
+        with mock.patch("clinic.services.booking.validate_slot", return_value=at(monday, 9, 30)):
+            resp = book(api, doctor, at(monday, 9), {"full_name": "B Person", "phone": "0733000000"})
+        assert resp.status_code == 409
+        assert resp.data["error"]["code"] == "slot_taken"
+        assert Appointment.objects.filter(status="booked").count() == 1
+
+    @pytest.mark.parametrize(
+        "hh,mm,code",
+        [
+            (7, 30, "outside_working_hours"),   # before opening
+            (13, 0, "outside_working_hours"),   # lunch break
+            (17, 0, "outside_working_hours"),   # closing time
+            (9, 10, "outside_working_hours"),   # not on a slot boundary
+        ],
+    )
+    def test_rejects_times_outside_working_hours(self, api, doctor, monday, patient_payload, hh, mm, code):
+        resp = book(api, doctor, at(monday, hh, mm), patient_payload)
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == code
+
+    def test_rejects_non_working_day(self, api, doctor, monday, patient_payload):
+        resp = book(api, doctor, at(monday + timedelta(days=1), 9), patient_payload)
+        assert resp.status_code == 400
+
+    def test_rejects_past_slot(self, api, doctor, monday, patient_payload, frozen_now):
+        frozen_now(at(monday, 12))
+        resp = book(api, doctor, at(monday, 9), patient_payload)
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "slot_in_past"
+
+    def test_rejects_slot_within_one_hour(self, api, doctor, monday, patient_payload, frozen_now):
+        frozen_now(at(monday, 8, 45))
+        resp = book(api, doctor, at(monday, 9, 30), patient_payload)
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "insufficient_notice"
+        assert book(api, doctor, at(monday, 10), patient_payload).status_code == 201  # 75 min ahead: fine
+
+    def test_rejects_slot_during_leave(self, api, doctor, monday, patient_payload):
+        TimeOff.objects.create(doctor=doctor, start=at(monday, 0), end=at(monday + timedelta(days=1), 0))
+        resp = book(api, doctor, at(monday, 9), patient_payload)
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "doctor_unavailable"
+
+    def test_unknown_doctor_is_404(self, api, doctor, monday, patient_payload):
+        resp = api.post(BOOK, {"doctor_id": 999, "start": at(monday, 9).isoformat(), **patient_payload}, format="json")
+        assert resp.status_code == 404
+
+    def test_validation_errors_name_the_field(self, api, doctor, monday):
+        resp = api.post(BOOK, {"doctor_id": doctor.id, "start": "tomorrow", "phone": "12"}, format="json")
+        assert resp.status_code == 400
+        details = resp.data["error"]["details"]
+        assert {"start", "phone", "full_name"} <= set(details)
+
+    def test_returning_patient_is_matched_by_phone(self, api, doctor, monday, patient_payload):
+        book(api, doctor, at(monday, 9), patient_payload)
+        book(api, doctor, at(monday, 10), {**patient_payload, "phone": "+254 712 345 678"})
+        assert Patient.objects.count() == 1
+        assert Patient.objects.get().phone == "+254712345678"
+
+    def test_naive_time_is_treated_as_nairobi_time(self, api, doctor, monday, patient_payload):
+        resp = book(api, doctor, at(monday, 9).replace(tzinfo=None), patient_payload)
+        assert resp.status_code == 201
+        assert resp.data["start"].endswith("+03:00")
+
+    def test_confirmation_sent_after_commit_with_token(self, api, doctor, monday, patient_payload,
+                                                       django_capture_on_commit_callbacks):
+        with mock.patch("clinic.services.notifications.ConsoleBackend.send_sms") as sms:
+            with django_capture_on_commit_callbacks(execute=True):
+                resp = book(api, doctor, at(monday, 9), patient_payload)
+        phone, body = sms.call_args.args
+        assert phone == "+254712345678"
+        assert resp.data["manage_token"] in body
+
+    def test_failing_sms_provider_does_not_break_booking(self, api, doctor, monday, patient_payload,
+                                                         django_capture_on_commit_callbacks):
+        with mock.patch("clinic.services.notifications.ConsoleBackend.send_sms", side_effect=RuntimeError("down")):
+            with django_capture_on_commit_callbacks(execute=True):
+                resp = book(api, doctor, at(monday, 9), patient_payload)
+        assert resp.status_code == 201
+
+
+@pytest.fixture
+def booked(api, doctor, monday, patient_payload):
+    resp = book(api, doctor, at(monday, 9), patient_payload)
+    assert resp.status_code == 201
+    return resp.data
+
+
+def cancel(api, appt, token, reason="Feeling better"):
+    return api.patch(f"/appointments/{appt['id']}/cancel", {"reason": reason}, format="json",
+                     HTTP_X_MANAGE_TOKEN=token)
+
+
+def reschedule(api, appt, token, start):
+    return api.patch(f"/appointments/{appt['id']}/reschedule", {"start": start.isoformat()}, format="json",
+                     HTTP_X_MANAGE_TOKEN=token)
+
+
+@pytest.mark.django_db
+class TestCancel:
+    def test_cancel_frees_the_slot(self, api, doctor, monday, booked):
+        resp = cancel(api, booked, booked["manage_token"])
+        assert resp.status_code == 200, resp.data
+        assert resp.data["status"] == "cancelled"
+        assert resp.data["cancellation_reason"] == "Feeling better"
+        assert at(monday, 9).isoformat() in availability(api, doctor, monday)
+
+    def test_cancelling_twice_is_409(self, api, booked):
+        cancel(api, booked, booked["manage_token"])
+        resp = cancel(api, booked, booked["manage_token"])
+        assert resp.status_code == 409
+        assert resp.data["error"]["code"] == "already_cancelled"
+
+    @pytest.mark.parametrize("token", [None, "wrong-token"])
+    def test_requires_the_manage_token(self, api, booked, token):
+        resp = api.patch(f"/appointments/{booked['id']}/cancel", {"reason": "x"}, format="json",
+                         **({"HTTP_X_MANAGE_TOKEN": token} if token else {}))
+        assert resp.status_code == 403
+        assert Appointment.objects.get(pk=booked["id"]).status == "booked"
+
+    def test_reason_is_required(self, api, booked):
+        resp = cancel(api, booked, booked["manage_token"], reason="")
+        assert resp.status_code == 400
+
+    def test_can_cancel_within_the_hour(self, api, monday, booked, frozen_now):
+        frozen_now(at(monday, 8, 50))  # 10 minutes before the appointment
+        assert cancel(api, booked, booked["manage_token"]).status_code == 200
+
+    def test_cannot_cancel_after_it_started(self, api, monday, booked, frozen_now):
+        frozen_now(at(monday, 9, 5))
+        assert cancel(api, booked, booked["manage_token"]).status_code == 409
+
+    def test_unknown_appointment_is_404(self, api):
+        resp = api.patch("/appointments/00000000-0000-0000-0000-000000000000/cancel", {"reason": "x"}, format="json",
+                         HTTP_X_MANAGE_TOKEN="t")
+        assert resp.status_code == 404
+
+
+@pytest.mark.django_db
+class TestReschedule:
+    def test_moves_appointment_and_frees_old_slot(self, api, doctor, monday, booked):
+        resp = reschedule(api, booked, booked["manage_token"], at(monday, 14))
+        assert resp.status_code == 200, resp.data
+        assert resp.data["id"] == booked["id"]  # same appointment id
+        slots = availability(api, doctor, monday)
+        assert at(monday, 9).isoformat() in slots
+        assert at(monday, 14).isoformat() not in slots
+
+    def test_new_slot_is_validated_like_a_booking(self, api, monday, booked):
+        resp = reschedule(api, booked, booked["manage_token"], at(monday, 13))  # lunch
+        assert resp.status_code == 400
+        assert Appointment.objects.get(pk=booked["id"]).start == at(monday, 9)  # unchanged
+
+    def test_cannot_move_onto_a_taken_slot(self, api, doctor, monday, booked):
+        book(api, doctor, at(monday, 10), {"full_name": "John Otieno", "phone": "0722000000"})
+        resp = reschedule(api, booked, booked["manage_token"], at(monday, 10))
+        assert resp.status_code == 409
+
+    def test_cancelled_appointment_cannot_be_rescheduled(self, api, monday, booked):
+        cancel(api, booked, booked["manage_token"])
+        resp = reschedule(api, booked, booked["manage_token"], at(monday, 14))
+        assert resp.status_code == 409
+        assert resp.data["error"]["code"] == "already_cancelled"
+
+    def test_same_slot_is_rejected(self, api, monday, booked):
+        assert reschedule(api, booked, booked["manage_token"], at(monday, 9)).status_code == 400
+
+    def test_requires_token(self, api, monday, booked):
+        assert reschedule(api, booked, "nope", at(monday, 14)).status_code == 403
+
+
+@pytest.mark.django_db
+class TestPatientAppointments:
+    def test_lists_upcoming_booked_appointments_sorted(self, api, doctor, monday, patient_payload):
+        later = book(api, doctor, at(monday, 15), patient_payload).data
+        sooner = book(api, doctor, at(monday, 8), patient_payload).data
+        dropped = book(api, doctor, at(monday, 11), patient_payload).data
+        cancel(api, dropped, dropped["manage_token"])
+        resp = api.get(f"/patients/{later['patient_id']}/appointments")
+        assert resp.status_code == 200
+        assert [a["id"] for a in resp.data] == [sooner["id"], later["id"]]
+
+    def test_unknown_patient_is_404(self, api):
+        assert api.get("/patients/00000000-0000-0000-0000-000000000000/appointments").status_code == 404
+
+
+@pytest.mark.django_db
+def test_health_and_docs(api):
+    assert api.get("/health").status_code == 200
+    assert api.get(reverse("schema")).status_code == 200
