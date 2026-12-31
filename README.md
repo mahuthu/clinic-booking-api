@@ -3,7 +3,7 @@
 A REST API that lets patients of a small clinic (5 doctors) see a doctor's free
 30-minute slots, book one, cancel it, or move it — without creating an account.
 
-> **Live URL:** _to be added after deployment_
+> **Live URL:** https://clinic.77-216-128-181.sslip.io (Swagger docs at [/docs/](https://clinic.77-216-128-181.sslip.io/docs/))
 > **Stack:** Django REST Framework · PostgreSQL · Docker · GitHub Actions
 
 ---
