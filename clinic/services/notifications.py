@@ -95,6 +95,7 @@ class SavvySmsBackend:
             code = item.get("response-code", item.get("respose-code"))
             if code not in (None, 200, "200"):
                 raise RuntimeError(f"Savvy SMS rejected message: {item.get('response-description', code)}")
+            logger.info("SMS sent to %s via Savvy, message id %s", _mask(phone), item.get("messageid"))
 
 
 def _mask(value: str) -> str:
