@@ -1,4 +1,6 @@
+from django.conf import settings
 from django.db import connection
+from django.views.generic import TemplateView
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.generics import ListAPIView
@@ -38,7 +40,7 @@ class HealthView(APIView):
 
 
 class DoctorListView(ListAPIView):
-    queryset = Doctor.objects.filter(is_active=True)
+    queryset = Doctor.objects.filter(is_active=True).prefetch_related("working_hours")
     serializer_class = DoctorSerializer
     pagination_class = None
 
@@ -77,6 +79,13 @@ class AppointmentCreateView(APIView):
         return Response(body, status=status.HTTP_201_CREATED)
 
 
+class AppointmentDetailView(APIView):
+    @extend_schema(responses=AppointmentSerializer, parameters=[TOKEN_HEADER])
+    def get(self, request, appointment_id):
+        appointment = booking.get_owned_appointment(appointment_id, _token(request))
+        return Response(AppointmentSerializer(appointment).data)
+
+
 class AppointmentCancelView(APIView):
     @extend_schema(request=CancelAppointmentSerializer, responses=AppointmentSerializer, parameters=[TOKEN_HEADER])
     def patch(self, request, appointment_id):
@@ -100,3 +109,12 @@ class PatientAppointmentsView(APIView):
     def get(self, request, patient_id):
         appointments = booking.upcoming_for_patient(patient_id)
         return Response(AppointmentSerializer(appointments, many=True).data)
+
+
+class BookingPageView(TemplateView):
+    """Patient-facing booking page. A thin client over the same public API."""
+
+    template_name = "clinic/booking.html"
+
+    def get_context_data(self, **kwargs):
+        return {**super().get_context_data(**kwargs), "clinic_name": settings.CLINIC_NAME}

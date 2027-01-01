@@ -3,7 +3,7 @@
 A REST API that lets patients of a small clinic (5 doctors) see a doctor's free
 30-minute slots, book one, cancel it, or move it — without creating an account.
 
-> **Live URL:** https://clinic.77-216-128-181.sslip.io (Swagger docs at [/docs/](https://clinic.77-216-128-181.sslip.io/docs/))
+> **Live:** booking page https://clinic.77-216-128-181.sslip.io · API docs [/docs/](https://clinic.77-216-128-181.sslip.io/docs/)
 > **Stack:** Django REST Framework · PostgreSQL · Docker · GitHub Actions
 
 ---
@@ -146,9 +146,10 @@ Interactive docs (Swagger) are served at **`/docs/`**; the OpenAPI schema at `/s
 
 | Method | Path | Purpose | Success |
 |---|---|---|---|
-| `GET` | `/doctors` | List active doctors | 200 |
+| `GET` | `/doctors` | List active doctors, with the weekdays each works | 200 |
 | `GET` | `/doctors/{id}/availability?date=YYYY-MM-DD` | Free 30-min slots | 200 |
 | `POST` | `/appointments` | Book a slot | 201 |
+| `GET` | `/appointments/{id}` | View one booking (token required), used by "Manage a booking" | 200 |
 | `PATCH` | `/appointments/{id}/cancel` | Cancel with a reason (token required) | 200 |
 | `PATCH` | `/appointments/{id}/reschedule` | Move to a new slot (token required) | 200 |
 | `GET` | `/patients/{id}/appointments` | *Bonus:* upcoming bookings, soonest first | 200 |
@@ -191,6 +192,28 @@ Every error has the same shape, so a client can branch on `code`:
 *Decision:* "slot already taken" is **409**, not 400 — the request was valid, it lost to
 another booking. Outside-hours or on-leave is **400** — retrying will never succeed.
 
+### Booking page
+
+`/` serves a small patient-facing page (one Django template, plain CSS and JavaScript, no build
+step). It is a thin client over the same public API, so every rule is still enforced by the
+server. I added it so the system can be demonstrated the way a clinic would see it.
+
+- **Book:** choose doctor → day (days off are greyed out) → time (grouped morning/afternoon/evening)
+  → name and phone. The confirmation shows the booking reference and code, also sent by SMS.
+- **Manage a booking:** enter reference + code → see the booking → change time or cancel with a reason.
+- Works on a phone first; keyboard accessible; all times shown in Nairobi time whatever the device's timezone.
+
+### Decision: no doctor approval step
+
+Bookings are **confirmed immediately**. The brief says a patient should "pick one, and book it".
+An approval step would need a *pending* state (does it hold the slot or not?), leave patients
+unsure whether to come, and add work for staff. Doctors and reception see the schedule in
+Django admin (`/admin/`), filterable by doctor and date, and manage working hours and leave
+there. A front-desk "today's schedule" view is the natural next step.
+
+*Known limitation:* a cancellation made by staff in Django admin doesn't send the patient an SMS.
+Staff actions should go through the same booking service as the API.
+
 ### Code layout
 
 ```
@@ -203,6 +226,7 @@ clinic/
     notifications.py  SMS + email, sent after commit
   serializers.py   request validation and response shapes
   views.py         thin HTTP layer
+  templates/, static/   patient booking page
   exceptions.py    single error format
   phone.py         Kenyan phone normalisation
   management/commands/seed_clinic.py   5 doctors with varied hours and a leave day
@@ -214,7 +238,7 @@ directly and could be reused by a USSD or admin interface.
 
 ### Tests
 
-49 tests covering slot generation, every booking rule, cancel/reschedule state changes,
+55 tests covering slot generation, every booking rule, cancel/reschedule state changes,
 token checks, the 1-hour rule, phone normalisation and notification failure handling.
 Run against both SQLite and PostgreSQL (92% coverage).
 

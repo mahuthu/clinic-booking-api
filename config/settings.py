@@ -135,7 +135,7 @@ MAX_BOOKING_DAYS_AHEAD = int(os.environ.get("MAX_BOOKING_DAYS_AHEAD", "90"))
 # "console" logs the message; "brevo" / "savvy" send for real.
 SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")
 EMAIL_NOTIFICATION_BACKEND = os.environ.get("EMAIL_NOTIFICATION_BACKEND", "console")
-CLINIC_NAME = os.environ.get("CLINIC_NAME", "Savannah Clinic")
+CLINIC_NAME = os.environ.get("CLINIC_NAME", "Tiba Clinic")
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 BREVO_SENDER_EMAIL = os.environ.get("BREVO_SENDER_EMAIL", "")
 SAVVY_API_KEY = os.environ.get("SAVVY_API_KEY", "")
