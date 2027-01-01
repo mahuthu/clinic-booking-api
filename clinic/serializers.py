@@ -33,6 +33,17 @@ class RescheduleAppointmentSerializer(serializers.Serializer):
     start = serializers.DateTimeField(help_text="New slot start, ISO 8601.")
 
 
+class LookupSerializer(serializers.Serializer):
+    phone = serializers.CharField(max_length=20, help_text="The phone number used to book.")
+    booking_code = serializers.CharField(max_length=64, help_text="e.g. K7QM-4XTD")
+
+    def validate_phone(self, value):
+        try:
+            return normalise_kenyan_phone(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
+
+
 class AvailabilityQuerySerializer(serializers.Serializer):
     date = serializers.DateField(help_text="YYYY-MM-DD")
 
@@ -75,15 +86,15 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
 
 class BookedAppointmentSerializer(AppointmentSerializer):
-    manage_token = serializers.SerializerMethodField(
-        help_text="Shown once. Send as X-Manage-Token to cancel or reschedule."
+    booking_code = serializers.SerializerMethodField(
+        help_text="Shown once and sent by SMS. Send as X-Booking-Code to view, cancel or reschedule."
     )
 
     class Meta(AppointmentSerializer.Meta):
-        fields = AppointmentSerializer.Meta.fields + ["manage_token"]
+        fields = AppointmentSerializer.Meta.fields + ["booking_code"]
 
-    def get_manage_token(self, obj) -> str:
-        return self.context["manage_token"]
+    def get_booking_code(self, obj) -> str:
+        return self.context["booking_code"]
 
 
 class SlotSerializer(serializers.Serializer):

@@ -88,15 +88,11 @@
         <p class="confirm-when" id="confirm-when"></p>
         <dl class="codes">
           <div>
-            <dt>Booking reference</dt>
-            <dd><code id="confirm-ref"></code> <button type="button" class="btn-copy" data-copy="confirm-ref">Copy</button></dd>
-          </div>
-          <div>
-            <dt>Booking code</dt>
-            <dd><code id="confirm-code"></code> <button type="button" class="btn-copy" data-copy="confirm-code">Copy</button></dd>
+            <dt>Your booking code</dt>
+            <dd><code id="confirm-code" class="big-code"></code> <button type="button" class="btn-copy" data-copy="confirm-code">Copy</button></dd>
           </div>
         </dl>
-        <p>We've sent both to your phone by SMS. Keep the booking code: you need it to change or cancel this appointment.</p>
+        <p>We've sent it to your phone by SMS. To change or cancel, you'll need this code and the phone number you booked with.</p>
         <div class="actions">
           <button type="button" class="btn-secondary" id="confirm-manage">Manage this booking</button>
           <button type="button" class="btn-link" id="confirm-again">Book another appointment</button>
@@ -108,17 +104,18 @@
     <section id="view-manage" data-view="manage" aria-labelledby="manage-title" hidden>
       <div class="intro">
         <h1 id="manage-title">Manage a booking.</h1>
-        <p class="lede">Enter the reference and booking code from your confirmation SMS to change or cancel your appointment.</p>
+        <p class="lede">Enter the phone number you booked with and the booking code from your confirmation SMS.</p>
       </div>
 
       <form id="find-form" class="panel" novalidate>
         <div class="field">
-          <label for="ref">Booking reference</label>
-          <input id="ref" name="ref" autocomplete="off" spellcheck="false" required>
+          <label for="m-phone">Mobile number</label>
+          <input id="m-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" required>
         </div>
         <div class="field">
           <label for="code">Booking code</label>
-          <input id="code" name="code" autocomplete="off" spellcheck="false" required>
+          <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7QM-4XTD" maxlength="12" required>
+          <p class="hint">Eight letters and numbers, in your confirmation SMS. Capitals and the dash are optional.</p>
         </div>
         <p class="form-error" id="find-error" role="alert"></p>
         <button type="submit" class="btn-primary">Find booking</button>
@@ -148,7 +145,7 @@
           <div class="field">
             <label for="reason">Reason for cancelling</label>
             <textarea id="reason" name="reason" rows="2" maxlength="500" required></textarea>
-            <p class="hint">This helps the clinic plan. The slot is freed for someone else straight away.</p>
+            <p class="hint">A short reason helps the clinic plan, e.g. "travelling". No medical details needed. The slot is freed for someone else straight away.</p>
           </div>
           <p class="form-error" id="cancel-error" role="alert"></p>
           <button type="submit" class="btn-danger">Cancel booking</button>

@@ -16,26 +16,29 @@ logger = logging.getLogger(__name__)
 
 # --- Message content -----------------------------------------------------------
 def _when(appointment) -> str:
-    return timezone.localtime(appointment.start).strftime("%a %d %b %Y, %H:%M")
+    return timezone.localtime(appointment.start).strftime("%a %d %b, %H:%M")
 
 
 def build_message(event: str, appointment, raw_token: str | None = None) -> tuple[str, str]:
-    """Return (subject, body). Plain text, no links: shared SMS sender IDs filter links."""
+    """Return (subject, body). SMS bodies are kept within one 160-character segment.
+
+    Plain text and no links: carriers filter links more from shared sender IDs. No long
+    reference either: the patient identifies a booking by phone number + booking code.
+    """
     clinic = settings.CLINIC_NAME
-    ref = str(appointment.id)
     who = appointment.doctor.name
     if event == "booked":
         subject = f"{clinic}: appointment confirmed"
         body = (
-            f"{clinic}: your appointment with {who} is confirmed for {_when(appointment)}. "
-            f"Ref: {ref}. Manage code: {raw_token}. Keep this code to cancel or reschedule."
+            f"{clinic}: {who}, {_when(appointment)} is confirmed. "
+            f"Booking code {raw_token}. Use it with this phone number to change or cancel."
         )
     elif event == "rescheduled":
         subject = f"{clinic}: appointment rescheduled"
-        body = f"{clinic}: your appointment with {who} has moved to {_when(appointment)}. Ref: {ref}."
+        body = f"{clinic}: your appointment with {who} has moved to {_when(appointment)}."
     elif event == "cancelled":
         subject = f"{clinic}: appointment cancelled"
-        body = f"{clinic}: your appointment with {who} on {_when(appointment)} is cancelled. Ref: {ref}."
+        body = f"{clinic}: your appointment with {who} on {_when(appointment)} is cancelled."
     else:
         raise ValueError(f"Unknown notification event: {event}")
     return subject, body

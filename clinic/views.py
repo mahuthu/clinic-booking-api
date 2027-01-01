@@ -18,18 +18,20 @@ from clinic.serializers import (
     BookedAppointmentSerializer,
     CancelAppointmentSerializer,
     DoctorSerializer,
+    LookupSerializer,
     RescheduleAppointmentSerializer,
 )
 from clinic.services import availability, booking
 
 TOKEN_HEADER = OpenApiParameter(
-    "X-Manage-Token", str, OpenApiParameter.HEADER, required=True,
-    description="The manage_token returned when the appointment was booked.",
+    "X-Booking-Code", str, OpenApiParameter.HEADER, required=True,
+    description="The booking code from the confirmation SMS, e.g. K7QM-4XTD.",
 )
 
 
 def _token(request):
-    return request.headers.get("X-Manage-Token")
+    # X-Manage-Token is the original header name, still accepted.
+    return request.headers.get("X-Booking-Code") or request.headers.get("X-Manage-Token")
 
 
 class HealthView(APIView):
@@ -75,8 +77,23 @@ class AppointmentCreateView(APIView):
             start=data["start"],
             details=booking.PatientDetails(full_name=data["full_name"], phone=data["phone"], email=data["email"]),
         )
-        body = BookedAppointmentSerializer(appointment, context={"manage_token": token}).data
+        body = BookedAppointmentSerializer(appointment, context={"booking_code": token}).data
         return Response(body, status=status.HTTP_201_CREATED)
+
+
+class AppointmentLookupView(APIView):
+    """Find a booking with the phone number used to book and the booking code."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "lookup"
+
+    @extend_schema(request=LookupSerializer, responses=AppointmentSerializer)
+    def post(self, request):
+        payload = LookupSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        appointment = booking.find_by_phone_and_code(data["phone"], data["booking_code"])
+        return Response(AppointmentSerializer(appointment).data)
 
 
 class AppointmentDetailView(APIView):

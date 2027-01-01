@@ -1,11 +1,25 @@
 import hashlib
 import hmac
+import re
 import secrets
 import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+
+# No look-alikes (0/O, 1/I/L), so a code read aloud or typed on a phone is unambiguous.
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 8  # 31^8 ≈ 8.5e11 combinations; lookups also need the phone number and are rate limited
+
+
+def normalise_code(raw: str | None) -> str:
+    """'k7qm-4xtd', 'K7QM 4XTD' and 'K7QM4XTD' are the same code."""
+    return re.sub(r"[\s\-]", "", raw or "").upper()
+
+
+def format_code(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
 
 
 class Doctor(models.Model):
@@ -109,8 +123,8 @@ class Appointment(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.BOOKED)
     cancellation_reason = models.CharField(max_length=500, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
-    # SHA-256 of the manage token. The raw token is shown to the patient once and never stored.
-    token_hash = models.CharField(max_length=64, editable=False)
+    # SHA-256 of the booking code. The code is shown to the patient once and never stored.
+    token_hash = models.CharField(max_length=64, editable=False, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -136,15 +150,28 @@ class Appointment(models.Model):
         return hashlib.sha256(raw_token.encode()).hexdigest()
 
     def issue_token(self) -> str:
-        """Generate a new manage token, store its hash, and return the raw value."""
-        raw = secrets.token_urlsafe(16)  # 128 bits, 22 characters: short enough for an SMS
-        self.token_hash = self.hash_token(raw)
-        return raw
+        """Generate a booking code, store its hash, and return the code formatted as XXXX-XXXX."""
+        while True:
+            code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+            digest = self.hash_token(code)
+            if not Appointment.objects.filter(token_hash=digest).exists():
+                break
+        self.token_hash = digest
+        return format_code(code)
+
+    @classmethod
+    def candidate_hashes(cls, raw_code: str | None) -> list[str]:
+        """Hashes a submitted code may match. The raw form is kept for long tokens issued
+        before short codes existed, which are case-sensitive."""
+        if not raw_code:
+            return []
+        forms = {normalise_code(raw_code), raw_code.strip()}
+        return [cls.hash_token(f) for f in forms if f]
 
     def check_token(self, raw_token: str | None) -> bool:
-        if not raw_token or not self.token_hash:
+        if not self.token_hash:
             return False
-        return hmac.compare_digest(self.token_hash, self.hash_token(raw_token))
+        return any(hmac.compare_digest(self.token_hash, h) for h in self.candidate_hashes(raw_token))
 
     @property
     def is_cancelled(self) -> bool:
