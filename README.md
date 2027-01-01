@@ -296,6 +296,12 @@ Internet ──HTTPS──► host nginx (80/443, Let's Encrypt) ──► 127.0
 **Branch that deploys:** `main`. It is protected: changes arrive only through a PR, and the
 `test` check must pass before merging. Work happens on short-lived branches (`feat/…`, `fix/…`, `ci/…`).
 
+**The pipeline in action:** [PR #3](https://github.com/mahuthu/clinic-booking-api/pull/3) is a
+deliberate demonstration. A plausible "cleanup" of the availability query dropped the
+`status=booked` filter, so cancelled appointments kept blocking their slot. CI failed on exactly
+the two tests that guard that rule, branch protection blocked the merge, the fix commit turned it
+green, and the merge deployed automatically.
+
 **`deploy.sh` — deploy with rollback**
 
 1. Takes a lock so two deploys can't overlap.
