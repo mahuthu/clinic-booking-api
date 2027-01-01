@@ -1,0 +1,67 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# One deploy at a time; a newer push to the same ref cancels an older test run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: clinic
+          POSTGRES_PASSWORD: clinic
+          POSTGRES_DB: clinic
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U clinic"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://clinic:clinic@localhost:5432/clinic
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"   # same as the Docker image
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run
+        env:
+          SECRET_KEY: ci-only
+      - name: Run tests
+        run: pytest --cov=clinic --cov-report=term
+      - name: Docker image builds
+        run: docker build -t clinic-booking:ci .
+
+  deploy:
+    name: deploy
+    needs: test
+    # Only after a merge (push) to main, never for pull requests.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://clinic.77-216-128-181.sslip.io
+    steps:
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Deploy to VPS
+        # The server ignores the command sent and runs only deploy.sh (forced command).
+        run: ssh -i ~/.ssh/deploy_key root@${{ secrets.VPS_HOST }} deploy
+      - name: Smoke test public URL
+        run: curl -fsS --retry 5 --retry-delay 3 https://clinic.77-216-128-181.sslip.io/health

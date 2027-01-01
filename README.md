@@ -238,7 +238,54 @@ Use PostgreSQL by setting `DATABASE_URL=postgres://user:pass@host:5432/db`.
 
 ## Section 3 — Deployment & CI/CD
 
-_To be completed._
+**Live:** https://clinic.77-216-128-181.sslip.io · **Docs:** [/docs/](https://clinic.77-216-128-181.sslip.io/docs/)
+
+### Where it runs
+
+A VPS shared with other production projects, so the deployment is fully isolated:
+
+```
+Internet ──HTTPS──► host nginx (80/443, Let's Encrypt) ──► 127.0.0.1:8070 ──► web (gunicorn, Docker)
+                                                                               │  private network
+                                                                               ▼
+                                                                         db (PostgreSQL, no host port)
+```
+
+- Own folder (`/root/apps/clinic-booking-api`), own Compose project (`clinic-booking`), own
+  network and volume. The app binds to **localhost only**; Postgres publishes **no port**.
+- **URL:** the VPS has no spare domain, so I used [sslip.io](https://sslip.io), which resolves
+  `clinic.77-216-128-181.sslip.io` to the server's IP. That gives a real hostname, so nginx can
+  route it as its own site and Let's Encrypt can issue a certificate. HTTPS matters here: the
+  manage token travels in a header. HTTP redirects to HTTPS.
+- **Why a VPS, not Render:** Render's free tier sleeps and takes ~30–60 s to wake, which
+  looks like an outage to a patient (or a reviewer). The VPS is always on.
+- Secrets live only in the server's `.env` (mode 600) and GitHub Actions secrets — never in git.
+- The container runs migrations and seeds the 5 doctors on start, as a non-root user.
+
+### Pipeline (GitHub Actions, `.github/workflows/ci.yml`)
+
+| Trigger | Job | What it does |
+|---|---|---|
+| Pull request into `main` | `test` | Installs deps, checks for missing migrations, runs the pytest suite against **PostgreSQL 17** (same as production), builds the Docker image. |
+| Merge (push) to `main` | `test` → `deploy` | Re-runs tests, then SSHes to the VPS and runs `deploy.sh`, then smoke-tests the public `/health`. |
+
+**Branch that deploys:** `main`. It is protected: changes arrive only through a PR, and the
+`test` check must pass before merging. Work happens on short-lived branches (`feat/…`, `fix/…`, `ci/…`).
+
+**`deploy.sh` — deploy with rollback**
+
+1. Takes a lock so two deploys can't overlap.
+2. Records the running commit, resets to `origin/main`, rebuilds and restarts the containers.
+3. Polls `/health` (which also checks the database) for up to 60 s.
+4. If unhealthy, **rolls back** to the recorded commit and rebuilds, and the job fails loudly.
+
+*Known limit:* rollback restores code, not the database. A migration that is not
+backwards-compatible would need a manual step — so migrations should stay additive.
+
+**Least-privilege deploy key.** CI's SSH key is installed with
+`restrict,command="…/deploy.sh"`: whatever command the key sends, the server runs only the
+deploy script — no shell, no port forwarding. On a server shared with other projects, a leaked
+CI key can therefore only redeploy this app. The host key is pinned via a `known_hosts` secret.
 
 ## Section 4 — AI Reflection
 
