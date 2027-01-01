@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 
 const fmtTime = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 const fmtLong = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false });
+const fmtDate = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const fmtShort = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -126,6 +127,13 @@ function showFieldErrors(details = {}) {
   }
 }
 
+// Shows only the last three digits, e.g. 07•• ••• 217, in case someone else can see the screen.
+function maskPhone(raw) {
+  const digits = raw.replace(/\D/g, "");
+  const local = digits.startsWith("254") ? "0" + digits.slice(3) : digits;
+  return local.length >= 6 ? `${local.slice(0, 2)}•• ••• ${local.slice(-3)}` : "your phone";
+}
+
 // ---------- views ----------
 function showView(name) {
   for (const v of document.querySelectorAll("[data-view]")) v.hidden = v.dataset.view !== name;
@@ -206,12 +214,16 @@ $("book-form").addEventListener("submit", async (e) => {
   }
 
   const a = res.data;
-  $("confirm-when").textContent = `${fmtLong.format(new Date(a.start))} with ${a.doctor.name}`;
+  const bookedPhone = $("phone").value.trim();
+  $("confirm-doctor").textContent = `${a.doctor.name}, ${a.doctor.specialty}`;
+  $("confirm-date").textContent = fmtDate.format(new Date(a.start));
+  $("confirm-time").textContent = `${fmtTime.format(new Date(a.start))}–${fmtTime.format(new Date(a.end))}`;
+  $("confirm-patient").textContent = a.patient_name;
+  $("confirm-sms").textContent = `We've sent a confirmation by SMS to ${maskPhone(bookedPhone)}.`;
   $("confirm-code").textContent = a.booking_code;
   $("book-form").hidden = true;
   const conf = $("confirmation");
   conf.hidden = false; conf.focus();
-  const bookedPhone = $("phone").value.trim();
   $("confirm-manage").onclick = () => { $("m-phone").value = bookedPhone; $("code").value = a.booking_code; location.hash = "#manage"; findBooking(); };
 });
 

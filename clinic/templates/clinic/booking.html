@@ -84,17 +84,23 @@
       </form>
 
       <div id="confirmation" class="confirmation" hidden tabindex="-1">
-        <h2>You're booked.</h2>
-        <p class="confirm-when" id="confirm-when"></p>
-        <dl class="codes">
-          <div>
-            <dt>Your booking code</dt>
-            <dd><code id="confirm-code" class="big-code"></code> <button type="button" class="btn-copy" data-copy="confirm-code">Copy</button></dd>
-          </div>
+        <h2>Your appointment is booked.</h2>
+        <dl class="details">
+          <div><dt>Doctor</dt><dd id="confirm-doctor"></dd></div>
+          <div><dt>Date</dt><dd id="confirm-date"></dd></div>
+          <div><dt>Time</dt><dd id="confirm-time"></dd></div>
+          <div><dt>Patient</dt><dd id="confirm-patient"></dd></div>
         </dl>
-        <p>We've sent it to your phone by SMS. To change or cancel, you'll need this code and the phone number you booked with.</p>
+        <p class="sms-sent" id="confirm-sms"></p>
+
+        <div class="code-box">
+          <p class="code-label">Your booking code (also in your SMS)</p>
+          <p><code id="confirm-code"></code> <button type="button" class="btn-copy" data-copy="confirm-code">Copy</button></p>
+          <p class="code-help">To change or cancel later, you'll need this code and the phone number you booked with.</p>
+        </div>
+
         <div class="actions">
-          <button type="button" class="btn-secondary" id="confirm-manage">Manage this booking</button>
+          <button type="button" class="btn-secondary" id="confirm-manage">Change or cancel this booking</button>
           <button type="button" class="btn-link" id="confirm-again">Book another appointment</button>
         </div>
       </div>
