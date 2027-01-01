@@ -30,7 +30,7 @@ Doctor ──< WorkingHours        (weekday, start_time, end_time)  — many blo
    │
    └──< Appointment >── Patient
           start, end, status (booked | cancelled),
-          cancellation_reason, manage_token, created/updated
+          cancellation_reason, booking_code (hashed), created/updated
 ```
 
 - **Doctor** — name, specialty, active flag.
@@ -91,34 +91,47 @@ the constraint is the safety net that makes the rule actually true.
 Patients book **without an account**. Signing up is friction for a one-off clinic visit,
 and storing passwords is a liability for a small clinic.
 
-- **Minimum data** (Kenya Data Protection Act 2019, data minimisation): name, phone,
-  optional email. **No reason for visit** — that is health data and raises obligations.
-- **Identity** = phone number. A returning patient is matched by phone, so their
-  appointments can be listed (`GET /patients/{id}/appointments`).
-- **Security without login:** if cancel/reschedule only needed an appointment ID, anyone
-  could cancel someone else's booking by guessing IDs. So every booking returns a random
-  **manage token** (in production, sent by SMS); cancel and reschedule require it.
-  Appointment IDs are UUIDs, not sequential integers.
+**Data minimisation is designed in from the start, not added later.** Kenya's Data Protection
+Act 2019 requires collecting only what the purpose needs, and it classes health data as
+*sensitive personal data* with stricter obligations. Booking a slot doesn't need a patient's
+condition, so the system never asks for it:
 
-*Trade-off:* a lost token means the patient calls the clinic to cancel. Acceptable for
-this scope; OTP-by-SMS would replace it as the system grows.
+- **Collected:** full name, phone number, and an optional email. That's all.
+- **Not collected:** reason for visit, symptoms or condition. There is no free-text field
+  where a patient could type them either. The doctor takes the history during the
+  consultation, in the clinical record, which is where that information belongs.
+- The API never echoes phone numbers or emails back, and logs mask them (last 3 characters only).
+- The one free-text field is the **cancellation reason**. It's optional in spirit, and the form
+  asks for a reason for the clinic's planning, not a medical explanation.
 
-**How a patient keeps hold of their appointment.** Two values, with different jobs:
+**Identity** = phone number. A returning patient is matched by phone, so their appointments
+can be listed (`GET /patients/{id}/appointments`).
 
-| | Purpose | Secret? |
-|---|---|---|
-| `id` (UUID) | *Which* appointment | No, but unguessable |
-| `manage_token` | Proves *ownership*; sent as the `X-Manage-Token` header to cancel/reschedule | Yes — returned once, stored only as a SHA-256 hash |
+**Finding and managing a booking: phone number + booking code.** When they book, the patient
+gets an 8-character **booking code** such as `K7QM-4XTD`, on screen and by SMS. To change or
+cancel, they enter **the phone number they booked with and that code**.
 
-I chose this over a **browser session** because patients book on one device and cancel on
-another, clear cookies, or come through a receptionist — and the API should serve a web
-page, USSD or a front-desk app equally. A token works for all of them; a session cookie
-only works in one browser.
+- *Why not the appointment ID?* My first version asked for a 36-character reference plus a
+  22-character token. That was secure but unusable for a patient typing on a phone, so I replaced it.
+- *Readable on purpose:* no look-alike characters (no `0/O`, `1/I/L`), case-insensitive, and the dash
+  is optional. It can be read out to a receptionist over the phone.
+- *Security:* 31⁸ ≈ 850 billion possible codes, and a lookup needs the **matching phone number
+  too**, with lookups limited to 10 an hour per IP. Every mismatch gives the same error, so the
+  response never reveals whether a phone number or code exists. Only a SHA-256 hash of the code is stored.
+- *Why not name + phone?* Anyone who knows your number (family, a colleague) could cancel your booking.
+- *Why no link in the SMS?* A tap-to-manage link would be easier still, but messages with links
+  from a shared sender ID are more likely to be filtered by carriers (see 1.7). Reliable delivery
+  of the code matters more.
+- *Why not a browser session?* Patients book on one device and cancel on another, or come
+  through a receptionist. Phone + code works from any device and any channel (web, USSD, front desk).
+
+*Trade-off:* a lost code means the patient calls the clinic. A one-time code sent by SMS on
+request would remove that, at the cost of an SMS per lookup. It's the natural next step.
 
 ### 1.7 Notifications
 
 - **SMS is the primary channel** (phone is required; email is optional). The booking
-  confirmation SMS is how the patient receives their reference and manage code.
+  confirmation SMS is how the patient receives their booking code.
 - **Sent after the database commit, never inside it.** A provider outage is logged and
   never rolls back or fails a booking.
 - **Pluggable backends** chosen by environment variable: `console` (logs only — the
@@ -126,6 +139,8 @@ only works in one browser.
 - **No links in SMS.** Without a registered sender ID, messages go out on the provider's
   shared sender, where carriers filter links more aggressively. A branded sender ID needs
   registration with the network operator and is a go-live task, not a code task.
+- **One SMS segment.** Every message is kept within 160 characters (a test checks it), so each
+  notification is billed as one SMS, not two.
 - **Personal data is masked in logs** (last 3 characters only).
 
 ### 1.8 Deliberately out of scope (and how it grows)
@@ -149,9 +164,10 @@ Interactive docs (Swagger) are served at **`/docs/`**; the OpenAPI schema at `/s
 | `GET` | `/doctors` | List active doctors, with the weekdays each works | 200 |
 | `GET` | `/doctors/{id}/availability?date=YYYY-MM-DD` | Free 30-min slots | 200 |
 | `POST` | `/appointments` | Book a slot | 201 |
-| `GET` | `/appointments/{id}` | View one booking (token required), used by "Manage a booking" | 200 |
-| `PATCH` | `/appointments/{id}/cancel` | Cancel with a reason (token required) | 200 |
-| `PATCH` | `/appointments/{id}/reschedule` | Move to a new slot (token required) | 200 |
+| `POST` | `/appointments/lookup` | Find a booking by phone number + booking code | 200 |
+| `GET` | `/appointments/{id}` | View one booking (booking code required) | 200 |
+| `PATCH` | `/appointments/{id}/cancel` | Cancel with a reason (booking code required) | 200 |
+| `PATCH` | `/appointments/{id}/reschedule` | Move to a new slot (booking code required) | 200 |
 | `GET` | `/patients/{id}/appointments` | *Bonus:* upcoming bookings, soonest first | 200 |
 | `GET` | `/health` | Liveness + DB check, used by the host | 200 |
 
@@ -166,10 +182,14 @@ curl -X POST "$URL/appointments" -H "Content-Type: application/json" -d '{
   "doctor_id": 1, "start": "2027-01-05T09:00:00+03:00",
   "full_name": "Jane Wanjiku", "phone": "0712345678", "email": "jane@example.com"
 }'
-# -> 201 {"id": "...", "status": "booked", "manage_token": "Xk2...", ...}
+# -> 201 {"id": "...", "status": "booked", "booking_code": "K7QM-4XTD", ...}
 
-# 3. Cancel it
-curl -X PATCH "$URL/appointments/<id>/cancel" -H "X-Manage-Token: <token>" \
+# 3. Later: find it again with phone + code (this is what the booking page does)
+curl -X POST "$URL/appointments/lookup" -H "Content-Type: application/json" \
+     -d '{"phone": "0712345678", "booking_code": "k7qm4xtd"}'
+
+# 4. Cancel it
+curl -X PATCH "$URL/appointments/<id>/cancel" -H "X-Booking-Code: K7QM-4XTD" \
      -H "Content-Type: application/json" -d '{"reason": "Feeling better"}'
 ```
 
@@ -185,7 +205,7 @@ Every error has the same shape, so a client can branch on `code`:
 | Status | When | Example `code` |
 |---|---|---|
 | 400 | Invalid input or a time that can never be booked | `validation_error`, `slot_in_past`, `insufficient_notice`, `outside_working_hours`, `doctor_unavailable` |
-| 403 | Missing or wrong manage token | `invalid_token` |
+| 403 | Missing or wrong booking code | `invalid_token` |
 | 404 | Unknown doctor, appointment or patient | `not_found` |
 | 409 | Conflicts with current state | `slot_taken`, `already_cancelled`, `appointment_past` |
 
@@ -199,8 +219,8 @@ step). It is a thin client over the same public API, so every rule is still enfo
 server. I added it so the system can be demonstrated the way a clinic would see it.
 
 - **Book:** choose doctor → day (days off are greyed out) → time (grouped morning/afternoon/evening)
-  → name and phone. The confirmation shows the booking reference and code, also sent by SMS.
-- **Manage a booking:** enter reference + code → see the booking → change time or cancel with a reason.
+  → name and phone. The confirmation shows the booking code, also sent by SMS.
+- **Manage a booking:** enter phone number + booking code → see the booking → change time or cancel with a reason.
 - Works on a phone first; keyboard accessible; all times shown in Nairobi time whatever the device's timezone.
 
 ### Decision: no doctor approval step
@@ -238,8 +258,8 @@ directly and could be reused by a USSD or admin interface.
 
 ### Tests
 
-55 tests covering slot generation, every booking rule, cancel/reschedule state changes,
-token checks, the 1-hour rule, phone normalisation and notification failure handling.
+66 tests covering slot generation, every booking rule, cancel/reschedule state changes,
+booking-code checks and lookup, SMS length, the 1-hour rule, phone normalisation and notification failure handling.
 Run against both SQLite and PostgreSQL (92% coverage).
 
 **Concurrency, verified manually:** 10 simultaneous requests for the same slot against
@@ -280,7 +300,7 @@ Internet ──HTTPS──► host nginx (80/443, Let's Encrypt) ──► 127.0
 - **URL:** the VPS has no spare domain, so I used [sslip.io](https://sslip.io), which resolves
   `clinic.77-216-128-181.sslip.io` to the server's IP. That gives a real hostname, so nginx can
   route it as its own site and Let's Encrypt can issue a certificate. HTTPS matters here: the
-  manage token travels in a header. HTTP redirects to HTTPS.
+  booking code travels in a header. HTTP redirects to HTTPS.
 - **Why a VPS, not Render:** Render's free tier sleeps and takes ~30–60 s to wake, which
   looks like an outage to a patient (or a reviewer). The VPS is always on.
 - Secrets live only in the server's `.env` (mode 600) and GitHub Actions secrets — never in git.

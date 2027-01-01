@@ -15,7 +15,7 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 async function api(path, { method = "GET", body, token } = {}) {
   const headers = { Accept: "application/json" };
   if (body) headers["Content-Type"] = "application/json";
-  if (token) headers["X-Manage-Token"] = token;
+  if (token) headers["X-Booking-Code"] = token;
   let res;
   try {
     res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -207,12 +207,12 @@ $("book-form").addEventListener("submit", async (e) => {
 
   const a = res.data;
   $("confirm-when").textContent = `${fmtLong.format(new Date(a.start))} with ${a.doctor.name}`;
-  $("confirm-ref").textContent = a.id;
-  $("confirm-code").textContent = a.manage_token;
+  $("confirm-code").textContent = a.booking_code;
   $("book-form").hidden = true;
   const conf = $("confirmation");
   conf.hidden = false; conf.focus();
-  $("confirm-manage").onclick = () => { $("ref").value = a.id; $("code").value = a.manage_token; location.hash = "#manage"; findBooking(); };
+  const bookedPhone = $("phone").value.trim();
+  $("confirm-manage").onclick = () => { $("m-phone").value = bookedPhone; $("code").value = a.booking_code; location.hash = "#manage"; findBooking(); };
 });
 
 $("confirm-again").addEventListener("click", () => {
@@ -252,15 +252,16 @@ function renderCard(a, notice = "") {
 
 async function findBooking() {
   $("find-error").textContent = "";
-  const ref = $("ref").value.trim(), code = $("code").value.trim();
-  if (!ref || !code) { $("find-error").textContent = "Enter both the booking reference and the booking code."; return; }
-  if (!/^[0-9a-f-]{36}$/i.test(ref)) { $("find-error").textContent = "That reference doesn't look right. Copy it exactly from your SMS."; return; }
-  const res = await api(`/appointments/${ref}`, { token: code });
+  const phone = $("m-phone").value.trim(), code = $("code").value.trim();
+  if (!phone || !code) { $("find-error").textContent = "Enter both your phone number and your booking code."; return; }
+  const res = await api("/appointments/lookup", { method: "POST", body: { phone, booking_code: code } });
   if (!res.ok) {
     $("booking-card").hidden = true;
-    $("find-error").textContent = res.status === 403 || res.status === 404
-      ? "We couldn't find a booking with that reference and code. Check both against your SMS."
-      : res.error.message;
+    $("find-error").textContent = res.status === 404
+      ? "No booking matches that phone number and code. Use the number you booked with, and check the code in your SMS."
+      : res.error.code === "validation_error"
+        ? "Enter a valid Kenyan mobile number, e.g. 0712345678."
+        : res.error.message;
     return;
   }
   manage.token = code;

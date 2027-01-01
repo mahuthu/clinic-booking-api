@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 from unittest import mock
 
@@ -29,7 +30,7 @@ class TestBook:
         assert resp.status_code == 201, resp.data
         assert resp.data["status"] == "booked"
         assert resp.data["start"] == at(monday, 9).isoformat()
-        assert len(resp.data["manage_token"]) >= 20
+        assert re.fullmatch(r"[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}", resp.data["booking_code"])
         assert "phone" not in resp.data  # contact details are never echoed
         assert at(monday, 9).isoformat() not in availability(api, doctor, monday)
 
@@ -125,7 +126,7 @@ class TestBook:
                 resp = book(api, doctor, at(monday, 9), patient_payload)
         phone, body = sms.call_args.args
         assert phone == "+254712345678"
-        assert resp.data["manage_token"] in body
+        assert resp.data["booking_code"] in body
 
     def test_failing_sms_provider_does_not_break_booking(self, api, doctor, monday, patient_payload,
                                                          django_capture_on_commit_callbacks):
@@ -144,58 +145,58 @@ def booked(api, doctor, monday, patient_payload):
 
 def cancel(api, appt, token, reason="Feeling better"):
     return api.patch(f"/appointments/{appt['id']}/cancel", {"reason": reason}, format="json",
-                     HTTP_X_MANAGE_TOKEN=token)
+                     HTTP_X_BOOKING_CODE=token)
 
 
 def reschedule(api, appt, token, start):
     return api.patch(f"/appointments/{appt['id']}/reschedule", {"start": start.isoformat()}, format="json",
-                     HTTP_X_MANAGE_TOKEN=token)
+                     HTTP_X_BOOKING_CODE=token)
 
 
 @pytest.mark.django_db
 class TestCancel:
     def test_cancel_frees_the_slot(self, api, doctor, monday, booked):
-        resp = cancel(api, booked, booked["manage_token"])
+        resp = cancel(api, booked, booked["booking_code"])
         assert resp.status_code == 200, resp.data
         assert resp.data["status"] == "cancelled"
         assert resp.data["cancellation_reason"] == "Feeling better"
         assert at(monday, 9).isoformat() in availability(api, doctor, monday)
 
     def test_cancelling_twice_is_409(self, api, booked):
-        cancel(api, booked, booked["manage_token"])
-        resp = cancel(api, booked, booked["manage_token"])
+        cancel(api, booked, booked["booking_code"])
+        resp = cancel(api, booked, booked["booking_code"])
         assert resp.status_code == 409
         assert resp.data["error"]["code"] == "already_cancelled"
 
     @pytest.mark.parametrize("token", [None, "wrong-token"])
     def test_requires_the_manage_token(self, api, booked, token):
         resp = api.patch(f"/appointments/{booked['id']}/cancel", {"reason": "x"}, format="json",
-                         **({"HTTP_X_MANAGE_TOKEN": token} if token else {}))
+                         **({"HTTP_X_BOOKING_CODE": token} if token else {}))
         assert resp.status_code == 403
         assert Appointment.objects.get(pk=booked["id"]).status == "booked"
 
     def test_reason_is_required(self, api, booked):
-        resp = cancel(api, booked, booked["manage_token"], reason="")
+        resp = cancel(api, booked, booked["booking_code"], reason="")
         assert resp.status_code == 400
 
     def test_can_cancel_within_the_hour(self, api, monday, booked, frozen_now):
         frozen_now(at(monday, 8, 50))  # 10 minutes before the appointment
-        assert cancel(api, booked, booked["manage_token"]).status_code == 200
+        assert cancel(api, booked, booked["booking_code"]).status_code == 200
 
     def test_cannot_cancel_after_it_started(self, api, monday, booked, frozen_now):
         frozen_now(at(monday, 9, 5))
-        assert cancel(api, booked, booked["manage_token"]).status_code == 409
+        assert cancel(api, booked, booked["booking_code"]).status_code == 409
 
     def test_unknown_appointment_is_404(self, api):
         resp = api.patch("/appointments/00000000-0000-0000-0000-000000000000/cancel", {"reason": "x"}, format="json",
-                         HTTP_X_MANAGE_TOKEN="t")
+                         HTTP_X_BOOKING_CODE="t")
         assert resp.status_code == 404
 
 
 @pytest.mark.django_db
 class TestReschedule:
     def test_moves_appointment_and_frees_old_slot(self, api, doctor, monday, booked):
-        resp = reschedule(api, booked, booked["manage_token"], at(monday, 14))
+        resp = reschedule(api, booked, booked["booking_code"], at(monday, 14))
         assert resp.status_code == 200, resp.data
         assert resp.data["id"] == booked["id"]  # same appointment id
         slots = availability(api, doctor, monday)
@@ -203,23 +204,23 @@ class TestReschedule:
         assert at(monday, 14).isoformat() not in slots
 
     def test_new_slot_is_validated_like_a_booking(self, api, monday, booked):
-        resp = reschedule(api, booked, booked["manage_token"], at(monday, 13))  # lunch
+        resp = reschedule(api, booked, booked["booking_code"], at(monday, 13))  # lunch
         assert resp.status_code == 400
         assert Appointment.objects.get(pk=booked["id"]).start == at(monday, 9)  # unchanged
 
     def test_cannot_move_onto_a_taken_slot(self, api, doctor, monday, booked):
         book(api, doctor, at(monday, 10), {"full_name": "John Otieno", "phone": "0722000000"})
-        resp = reschedule(api, booked, booked["manage_token"], at(monday, 10))
+        resp = reschedule(api, booked, booked["booking_code"], at(monday, 10))
         assert resp.status_code == 409
 
     def test_cancelled_appointment_cannot_be_rescheduled(self, api, monday, booked):
-        cancel(api, booked, booked["manage_token"])
-        resp = reschedule(api, booked, booked["manage_token"], at(monday, 14))
+        cancel(api, booked, booked["booking_code"])
+        resp = reschedule(api, booked, booked["booking_code"], at(monday, 14))
         assert resp.status_code == 409
         assert resp.data["error"]["code"] == "already_cancelled"
 
     def test_same_slot_is_rejected(self, api, monday, booked):
-        assert reschedule(api, booked, booked["manage_token"], at(monday, 9)).status_code == 400
+        assert reschedule(api, booked, booked["booking_code"], at(monday, 9)).status_code == 400
 
     def test_requires_token(self, api, monday, booked):
         assert reschedule(api, booked, "nope", at(monday, 14)).status_code == 403
@@ -231,7 +232,7 @@ class TestPatientAppointments:
         later = book(api, doctor, at(monday, 15), patient_payload).data
         sooner = book(api, doctor, at(monday, 8), patient_payload).data
         dropped = book(api, doctor, at(monday, 11), patient_payload).data
-        cancel(api, dropped, dropped["manage_token"])
+        cancel(api, dropped, dropped["booking_code"])
         resp = api.get(f"/patients/{later['patient_id']}/appointments")
         assert resp.status_code == 200
         assert [a["id"] for a in resp.data] == [sooner["id"], later["id"]]
@@ -271,12 +272,12 @@ def test_savvy_backend_raises_on_gateway_rejection(settings):
 @pytest.mark.django_db
 class TestAppointmentDetail:
     def test_owner_can_view_with_token(self, api, booked):
-        resp = api.get(f"/appointments/{booked['id']}", HTTP_X_MANAGE_TOKEN=booked["manage_token"])
+        resp = api.get(f"/appointments/{booked['id']}", HTTP_X_BOOKING_CODE=booked["booking_code"])
         assert resp.status_code == 200
-        assert resp.data["id"] == booked["id"] and "manage_token" not in resp.data
+        assert resp.data["id"] == booked["id"] and "booking_code" not in resp.data
 
     def test_wrong_token_is_403(self, api, booked):
-        assert api.get(f"/appointments/{booked['id']}", HTTP_X_MANAGE_TOKEN="nope").status_code == 403
+        assert api.get(f"/appointments/{booked['id']}", HTTP_X_BOOKING_CODE="nope").status_code == 403
 
 
 @pytest.mark.django_db
@@ -290,3 +291,68 @@ def test_booking_page_renders(api):
     resp = api.get("/")
     assert resp.status_code == 200
     assert b"Book an appointment" in resp.content
+
+
+@pytest.mark.django_db
+class TestLookup:
+    def lookup(self, api, phone, code):
+        return api.post("/appointments/lookup", {"phone": phone, "booking_code": code}, format="json")
+
+    def test_finds_booking_by_phone_and_code(self, api, booked):
+        resp = self.lookup(api, "0712345678", booked["booking_code"])
+        assert resp.status_code == 200
+        assert resp.data["id"] == booked["id"]
+
+    def test_code_is_case_and_dash_insensitive(self, api, booked):
+        messy = booked["booking_code"].lower().replace("-", " ")
+        assert self.lookup(api, "+254 712 345 678", messy).status_code == 200
+
+    @pytest.mark.parametrize("phone,code_ok", [("0799999999", True), ("0712345678", False)])
+    def test_wrong_phone_or_code_gives_the_same_404(self, api, booked, phone, code_ok):
+        code = booked["booking_code"] if code_ok else "AAAA-AAAA"
+        resp = self.lookup(api, phone, code)
+        assert resp.status_code == 404
+        assert resp.data["error"]["message"] == "No booking matches that phone number and booking code."
+
+    def test_code_alone_manages_booking_with_formatting_variations(self, api, monday, booked):
+        messy = booked["booking_code"].lower().replace("-", "")
+        resp = reschedule(api, booked, messy, at(monday, 14))
+        assert resp.status_code == 200
+
+    def test_original_header_name_still_accepted(self, api, booked):
+        resp = api.get(f"/appointments/{booked['id']}", HTTP_X_MANAGE_TOKEN=booked["booking_code"])
+        assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_legacy_long_tokens_keep_working(api, doctor, monday):
+    """Bookings made before short codes still have case-sensitive long tokens."""
+    patient = Patient.objects.create(full_name="Old Booking", phone="+254711111111")
+    appt = Appointment(doctor=doctor, patient=patient, start=at(monday, 9), end=at(monday, 9, 30))
+    legacy = "BEW5S2eWOGh_-4QmX763Vw"
+    appt.token_hash = Appointment.hash_token(legacy)
+    appt.save()
+    assert api.get(f"/appointments/{appt.id}", HTTP_X_BOOKING_CODE=legacy).status_code == 200
+    resp = api.post("/appointments/lookup", {"phone": "0711111111", "booking_code": legacy}, format="json")
+    assert resp.status_code == 200
+
+
+def test_confirmation_sms_has_code_but_no_link_or_uuid(doctor, monday):
+    from clinic.services.notifications import build_message
+
+    appt = Appointment(doctor=doctor, start=at(monday, 9))
+    _, body = build_message("booked", appt, "K7QM-4XTD")
+    assert "K7QM-4XTD" in body and "http" not in body and str(appt.id) not in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("event", ["booked", "rescheduled", "cancelled"])
+def test_sms_fits_one_segment_with_longest_doctor_name(settings, event, monday):
+    from clinic.models import Doctor
+    from clinic.services.notifications import build_message
+
+    settings.CLINIC_NAME = "Tiba Clinic"
+    doc = Doctor(name="Dr. Grace Wanjiru-Kiplagat")  # longer than any seeded name
+    appt = Appointment(doctor=doc, start=at(monday + timedelta(days=2), 14, 30))  # "Wed 06 Jan, 14:30"
+    _, body = build_message(event, appt, "K7QM-4XTD")
+    assert len(body) <= 160, (len(body), body)

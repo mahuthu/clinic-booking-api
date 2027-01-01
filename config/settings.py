@@ -116,7 +116,11 @@ REST_FRAMEWORK = {
     # Booking is public and can trigger paid SMS, so it is rate limited per IP.
     # Behind nginx, the client IP comes from X-Forwarded-For (one trusted proxy hop).
     "NUM_PROXIES": int(os.environ["NUM_PROXIES"]) if os.environ.get("NUM_PROXIES") else None,
-    "DEFAULT_THROTTLE_RATES": {"booking": os.environ.get("BOOKING_RATE_LIMIT", "20/hour")},
+    "DEFAULT_THROTTLE_RATES": {
+        "booking": os.environ.get("BOOKING_RATE_LIMIT", "20/hour"),
+        # Lookups are how someone would try to guess codes, so they are limited tightly.
+        "lookup": os.environ.get("LOOKUP_RATE_LIMIT", "10/hour"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {

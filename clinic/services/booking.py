@@ -111,7 +111,23 @@ def get_owned_appointment(appointment_id, raw_token: str | None, lock: bool = Fa
     except Appointment.DoesNotExist:
         raise NotFound("Appointment not found.")
     if not appointment.check_token(raw_token):
-        raise Forbidden("Missing or invalid manage token. Send it in the X-Manage-Token header.")
+        raise Forbidden("Missing or invalid booking code. Send it in the X-Booking-Code header.")
+    return appointment
+
+
+def find_by_phone_and_code(phone: str, raw_code: str) -> Appointment:
+    """How a patient finds their booking: the phone they booked with plus their booking code.
+
+    One generic error for every mismatch, so the response never reveals whether a phone
+    number or a code exists.
+    """
+    appointment = (
+        Appointment.objects.select_related("doctor", "patient")
+        .filter(token_hash__in=Appointment.candidate_hashes(raw_code), patient__phone=phone)
+        .first()
+    )
+    if appointment is None:
+        raise NotFound("No booking matches that phone number and booking code.")
     return appointment
 
 
