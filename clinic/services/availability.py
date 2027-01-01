@@ -62,7 +62,11 @@ def available_slots(
     day_start, day_end = candidates[0], candidates[-1] + length
     off = _time_off_ranges(doctor, day_start, day_end)
 
-    booked = Appointment.objects.filter(doctor=doctor, start__gte=day_start, start__lt=day_end)
+    # Only *booked* appointments hold a slot. Cancelled rows are kept for the record but
+    # must not block the slot, or a cancellation would never free it up again.
+    booked = Appointment.objects.filter(
+        doctor=doctor, status=Appointment.Status.BOOKED, start__gte=day_start, start__lt=day_end
+    )
     if ignore_appointment is not None:
         booked = booked.exclude(pk=ignore_appointment.pk)
     taken = set(booked.values_list("start", flat=True))
