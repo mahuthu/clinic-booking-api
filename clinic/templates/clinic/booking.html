@@ -1,0 +1,169 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Book an appointment · {{ clinic_name }}</title>
+  <meta name="description" content="Book, change or cancel a 30-minute appointment with a {{ clinic_name }} doctor. No account needed.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230F3D3E%22/%3E%3Cpath d=%22M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z%22 fill=%22%23E9A23B%22/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'clinic/booking.css' %}">
+  <script type="module" src="{% static 'clinic/booking.js' %}"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="/">{{ clinic_name }}</a>
+      <nav aria-label="Booking">
+        <a href="#book" class="nav-link" data-view-link="book">Book</a>
+        <a href="#manage" class="nav-link" data-view-link="manage">Manage a booking</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- ============ BOOK ============ -->
+    <section id="view-book" data-view="book" aria-labelledby="book-title">
+      <div class="intro">
+        <h1 id="book-title">Book an appointment.</h1>
+        <p class="lede">Pick a doctor and a free 30-minute slot. You'll get an SMS confirmation. No account needed.</p>
+        <p class="privacy">We ask only for your name and phone number, nothing about your health.</p>
+      </div>
+
+      <form id="book-form" novalidate>
+        <ol class="steps">
+          <li class="step">
+            <fieldset>
+              <legend><span class="step-no">1</span> Choose a doctor</legend>
+              <div id="doctor-list" class="doctor-list" aria-busy="true">
+                <p class="muted">Loading doctors…</p>
+              </div>
+            </fieldset>
+          </li>
+
+          <li class="step" data-needs="doctor">
+            <fieldset>
+              <legend><span class="step-no">2</span> Choose a day</legend>
+              <div id="day-strip" class="day-strip"></div>
+            </fieldset>
+          </li>
+
+          <li class="step" data-needs="day">
+            <fieldset>
+              <legend><span class="step-no">3</span> Choose a time</legend>
+              <div id="slot-board" class="slot-board" aria-live="polite"></div>
+            </fieldset>
+          </li>
+
+          <li class="step" data-needs="slot">
+            <fieldset>
+              <legend><span class="step-no">4</span> Your details</legend>
+              <div class="field">
+                <label for="full_name">Full name</label>
+                <input id="full_name" name="full_name" autocomplete="name" required>
+                <p class="field-error" id="full_name-error"></p>
+              </div>
+              <div class="field">
+                <label for="phone">Mobile number</label>
+                <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" required>
+                <p class="hint">Your confirmation and booking code are sent here.</p>
+                <p class="field-error" id="phone-error"></p>
+              </div>
+              <div class="field">
+                <label for="email">Email <span class="optional">(optional)</span></label>
+                <input id="email" name="email" type="email" autocomplete="email">
+                <p class="field-error" id="email-error"></p>
+              </div>
+            </fieldset>
+            <p class="form-error" id="book-error" role="alert"></p>
+            <button type="submit" class="btn-primary" id="book-button" disabled>Choose a time first</button>
+          </li>
+        </ol>
+      </form>
+
+      <div id="confirmation" class="confirmation" hidden tabindex="-1">
+        <h2>You're booked.</h2>
+        <p class="confirm-when" id="confirm-when"></p>
+        <dl class="codes">
+          <div>
+            <dt>Booking reference</dt>
+            <dd><code id="confirm-ref"></code> <button type="button" class="btn-copy" data-copy="confirm-ref">Copy</button></dd>
+          </div>
+          <div>
+            <dt>Booking code</dt>
+            <dd><code id="confirm-code"></code> <button type="button" class="btn-copy" data-copy="confirm-code">Copy</button></dd>
+          </div>
+        </dl>
+        <p>We've sent both to your phone by SMS. Keep the booking code: you need it to change or cancel this appointment.</p>
+        <div class="actions">
+          <button type="button" class="btn-secondary" id="confirm-manage">Manage this booking</button>
+          <button type="button" class="btn-link" id="confirm-again">Book another appointment</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ MANAGE ============ -->
+    <section id="view-manage" data-view="manage" aria-labelledby="manage-title" hidden>
+      <div class="intro">
+        <h1 id="manage-title">Manage a booking.</h1>
+        <p class="lede">Enter the reference and booking code from your confirmation SMS to change or cancel your appointment.</p>
+      </div>
+
+      <form id="find-form" class="panel" novalidate>
+        <div class="field">
+          <label for="ref">Booking reference</label>
+          <input id="ref" name="ref" autocomplete="off" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="code">Booking code</label>
+          <input id="code" name="code" autocomplete="off" spellcheck="false" required>
+        </div>
+        <p class="form-error" id="find-error" role="alert"></p>
+        <button type="submit" class="btn-primary">Find booking</button>
+      </form>
+
+      <div id="booking-card" class="panel booking-card" hidden>
+        <p class="status" id="card-status"></p>
+        <h2 id="card-when"></h2>
+        <p id="card-doctor" class="muted"></p>
+        <p id="card-cancel-note" class="muted" hidden></p>
+
+        <div class="actions" id="card-actions">
+          <button type="button" class="btn-secondary" id="open-reschedule">Change time</button>
+          <button type="button" class="btn-danger-quiet" id="open-cancel">Cancel booking</button>
+        </div>
+
+        <form id="reschedule-form" class="subform" hidden novalidate>
+          <h3>Choose a new time</h3>
+          <div id="re-day-strip" class="day-strip"></div>
+          <div id="re-slot-board" class="slot-board" aria-live="polite"></div>
+          <p class="form-error" id="reschedule-error" role="alert"></p>
+          <button type="submit" class="btn-primary" id="reschedule-button" disabled>Choose a new time first</button>
+        </form>
+
+        <form id="cancel-form" class="subform" hidden novalidate>
+          <h3>Cancel this booking</h3>
+          <div class="field">
+            <label for="reason">Reason for cancelling</label>
+            <textarea id="reason" name="reason" rows="2" maxlength="500" required></textarea>
+            <p class="hint">This helps the clinic plan. The slot is freed for someone else straight away.</p>
+          </div>
+          <p class="form-error" id="cancel-error" role="alert"></p>
+          <button type="submit" class="btn-danger">Cancel booking</button>
+        </form>
+
+        <p class="notice" id="card-notice" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Appointments are 30 minutes. Book at least an hour ahead; you can cancel any time before your appointment.</p>
+      <p>Developers: <a href="/docs/">API documentation</a></p>
+    </div>
+  </footer>
+</body>
+</html>

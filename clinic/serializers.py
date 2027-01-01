@@ -46,9 +46,14 @@ class LocalDateTimeField(serializers.DateTimeField):
 
 
 class DoctorSerializer(serializers.ModelSerializer):
+    working_days = serializers.SerializerMethodField(help_text="Weekdays worked, 0 = Monday.")
+
     class Meta:
         model = Doctor
-        fields = ["id", "name", "specialty"]
+        fields = ["id", "name", "specialty", "working_days"]
+
+    def get_working_days(self, obj) -> list[int]:
+        return sorted({wh.weekday for wh in obj.working_hours.all()})
 
 
 class AppointmentSerializer(serializers.ModelSerializer):

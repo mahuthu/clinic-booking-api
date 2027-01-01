@@ -266,3 +266,27 @@ def test_savvy_backend_raises_on_gateway_rejection(settings):
         post.return_value.json.return_value = {"responses": [{"response-code": 1004, "response-description": "Low bulk credits"}]}
         with pytest.raises(RuntimeError, match="Low bulk credits"):
             SavvySmsBackend().send_sms("+254712345678", "hello")
+
+
+@pytest.mark.django_db
+class TestAppointmentDetail:
+    def test_owner_can_view_with_token(self, api, booked):
+        resp = api.get(f"/appointments/{booked['id']}", HTTP_X_MANAGE_TOKEN=booked["manage_token"])
+        assert resp.status_code == 200
+        assert resp.data["id"] == booked["id"] and "manage_token" not in resp.data
+
+    def test_wrong_token_is_403(self, api, booked):
+        assert api.get(f"/appointments/{booked['id']}", HTTP_X_MANAGE_TOKEN="nope").status_code == 403
+
+
+@pytest.mark.django_db
+def test_doctor_list_includes_working_days(api, doctor):
+    resp = api.get("/doctors")
+    assert resp.data[0]["working_days"] == [0]
+
+
+@pytest.mark.django_db
+def test_booking_page_renders(api):
+    resp = api.get("/")
+    assert resp.status_code == 200
+    assert b"Book an appointment" in resp.content
