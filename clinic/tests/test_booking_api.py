@@ -366,3 +366,37 @@ def test_sms_fits_one_segment_with_longest_doctor_name(settings, event, monday):
     appt = Appointment(doctor=doc, start=at(monday + timedelta(days=2), 14, 30))  # "Wed 06 Jan, 14:30"
     _, body = build_message(event, appt, "K7QM-4XTD")
     assert len(body) <= 160, (len(body), body)
+
+
+@pytest.mark.django_db
+def test_email_gets_manage_link_but_sms_does_not(settings, api, doctor, monday, patient_payload,
+                                                 mailoutbox, django_capture_on_commit_callbacks):
+    settings.EMAIL_NOTIFICATION_BACKEND, settings.EMAIL_HOST_USER = "smtp", "clinic@example.com"
+    settings.PUBLIC_BASE_URL = "https://clinic.example.com/"
+    with mock.patch("clinic.services.notifications.ConsoleBackend.send_sms") as sms:
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = book(api, doctor, at(monday, 9), patient_payload)
+    data = resp.json()
+    link = f"https://clinic.example.com/#manage/{data['id']}/{data['booking_code']}"
+    [email] = mailoutbox
+    assert link in email.body
+    sms_body = sms.call_args.args[1]
+    assert "http" not in sms_body and data["id"] not in sms_body
+
+
+def test_no_manage_link_without_public_url(settings, doctor, monday):
+    from clinic.services.notifications import build_email_body
+
+    settings.PUBLIC_BASE_URL = ""
+    _, body = build_email_body("booked", Appointment(doctor=doctor, start=at(monday, 9)), "K7QM-4XTD")
+    assert "http" not in body
+
+
+@pytest.mark.django_db
+def test_opening_manage_link_changes_nothing(api, doctor, monday, patient_payload):
+    """What the link does on load: a GET, which must never cancel or move anything."""
+    data = book(api, doctor, at(monday, 9), patient_payload).json()
+    for _ in range(3):  # e.g. a mail scanner pre-opening the link
+        assert api.get(f"/appointments/{data['id']}", HTTP_X_BOOKING_CODE=data["booking_code"]).status_code == 200
+    appt = Appointment.objects.get(pk=data["id"])
+    assert appt.status == Appointment.Status.BOOKED and appt.start == at(monday, 9)

@@ -142,6 +142,14 @@ request would remove that, at the cost of an SMS per lookup. It's the natural ne
 - **No links in SMS.** Without a registered sender ID, messages go out on the provider's
   shared sender, where carriers filter links more aggressively. A branded sender ID needs
   registration with the network operator and is a go-live task, not a code task.
+- **Email carries a change/cancel link; SMS never does.** Carrier link filtering is an SMS
+  problem, not an email one, so the confirmation email adds a link that opens the booking
+  without typing anything. It is no weaker than the code already in the same email, and:
+  the code sits after `#`, so browsers never send it to the server (it stays out of nginx
+  logs and `Referer` headers) and the page strips it from the address bar; opening the link
+  only *shows* the booking, so mail scanners that pre-open links cannot cancel anything;
+  and cancelling or rescheduling still needs a click (and a reason to cancel). The link
+  stops being useful once the appointment starts. It is only sent when `PUBLIC_BASE_URL` is set.
 - **One SMS segment.** Every message is kept within 160 characters (a test checks it), so each
   notification is billed as one SMS, not two.
 - **Personal data is masked in logs** (last 3 characters only).
@@ -261,7 +269,7 @@ directly and could be reused by a USSD or admin interface.
 
 ### Tests
 
-66 tests covering slot generation, every booking rule, cancel/reschedule state changes,
+70 tests covering slot generation, every booking rule, cancel/reschedule state changes,
 booking-code checks and lookup, SMS length, the 1-hour rule, phone normalisation and notification failure handling.
 Run against both SQLite and PostgreSQL (92% coverage).
 
