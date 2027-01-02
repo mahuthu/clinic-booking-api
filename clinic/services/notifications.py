@@ -44,6 +44,31 @@ def build_message(event: str, appointment, raw_token: str | None = None) -> tupl
     return subject, body
 
 
+def manage_link(appointment, raw_token: str | None) -> str | None:
+    """Link that opens this booking on the booking page, for email only (never SMS).
+
+    The code sits after '#', so browsers never send it to the server: it stays out of
+    nginx logs and Referer headers. Opening the link only *shows* the booking; changing
+    or cancelling still needs a click, so mail scanners that pre-open links change nothing.
+    """
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    if not (base and raw_token):
+        return None
+    return f"{base}/#manage/{appointment.id}/{raw_token}"
+
+
+def build_email_body(event: str, appointment, raw_token: str | None = None) -> tuple[str, str]:
+    """Email gets the SMS text plus, on confirmation, a link to change or cancel."""
+    subject, body = build_message(event, appointment, raw_token)
+    link = manage_link(appointment, raw_token)
+    if event == "booked" and link:
+        body += (
+            f"\n\nTo change or cancel, open: {link}\n"
+            "Keep this email private: anyone with this link or code can manage the booking."
+        )
+    return subject, body
+
+
 # --- Backends --------------------------------------------------------------------
 class ConsoleBackend:
     """Logs instead of sending. Default for local development and always used in tests."""
@@ -135,7 +160,8 @@ def send_notifications(event: str, appointment, raw_token: str | None = None) ->
         logger.exception("SMS notification failed for appointment %s (%s)", appointment.id, event)
     if patient.email:
         try:
-            _email_backend().send_email(patient.email, patient.full_name, subject, body)
+            subject, email_body = build_email_body(event, appointment, raw_token)
+            _email_backend().send_email(patient.email, patient.full_name, subject, email_body)
         except Exception:
             logger.exception("Email notification failed for appointment %s (%s)", appointment.id, event)
 

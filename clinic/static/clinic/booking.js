@@ -142,7 +142,11 @@ function showView(name) {
     else a.removeAttribute("aria-current");
   }
 }
-window.addEventListener("hashchange", () => showView(location.hash === "#manage" ? "manage" : "book"));
+function routeFromHash() {
+  if (location.hash.startsWith("#manage/")) { openFromEmailLink(); return; }
+  showView(location.hash === "#manage" ? "manage" : "book");
+}
+window.addEventListener("hashchange", routeFromHash);
 
 // ---------- booking flow ----------
 const book = { doctors: [], doctor: null, day: null, slot: null };
@@ -279,6 +283,23 @@ async function findBooking() {
   manage.token = code;
   renderCard(res.data);
 }
+// Email link: #manage/<appointment id>/<code>. Opening it only shows the booking;
+// nothing changes until the patient clicks, so mail scanners that pre-open links are harmless.
+async function openFromEmailLink() {
+  const [, id, code] = location.hash.split("/");
+  history.replaceState(null, "", "#manage"); // drop the code from the address bar and history
+  showView("manage");
+  if (!id || !code) return;
+  const res = await api(`/appointments/${encodeURIComponent(id)}`, { token: decodeURIComponent(code) });
+  if (!res.ok) {
+    $("booking-card").hidden = true;
+    $("find-error").textContent = "That link no longer works. Enter your phone number and booking code instead.";
+    return;
+  }
+  manage.token = decodeURIComponent(code);
+  renderCard(res.data);
+}
+
 $("find-form").addEventListener("submit", (e) => { e.preventDefault(); findBooking(); });
 
 $("open-cancel").addEventListener("click", () => {
@@ -324,6 +345,6 @@ $("cancel-form").addEventListener("submit", async (e) => {
 });
 
 // ---------- start ----------
-showView(location.hash === "#manage" ? "manage" : "book");
+routeFromHash();
 refreshSteps();
 loadDoctors();

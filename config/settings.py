@@ -146,6 +146,8 @@ SAVVY_API_KEY = os.environ.get("SAVVY_API_KEY", "")
 SAVVY_PARTNER_ID = os.environ.get("SAVVY_PARTNER_ID", "")
 SAVVY_SENDER_ID = os.environ.get("SAVVY_SENDER_ID", "")
 NOTIFICATION_TIMEOUT_SECONDS = 5
+# Public address of the booking page, used for the manage link in emails. Empty = no link.
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
 
 # SMTP, used when EMAIL_NOTIFICATION_BACKEND=smtp (Gmail: smtp.gmail.com, port 587, app password).
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
