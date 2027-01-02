@@ -75,6 +75,17 @@ class BrevoEmailBackend:
         response.raise_for_status()
 
 
+class SmtpEmailBackend:
+    """Email over SMTP (Gmail with an app password in production), via Django's mail API."""
+
+    def send_email(self, email, name, subject, body):
+        from django.core.mail import EmailMessage
+
+        sender = f"{settings.CLINIC_NAME} <{settings.EMAIL_HOST_USER}>"
+        EmailMessage(subject, body, sender, [email]).send(fail_silently=False)
+        logger.info("Email sent to %s", _mask(email))
+
+
 class SavvySmsBackend:
     """Bulk SMS via Savvy (https://sms.savvybulksms.com), a Celcom-style iSMS gateway."""
 
@@ -111,7 +122,7 @@ def _sms_backend():
 
 
 def _email_backend():
-    return {"brevo": BrevoEmailBackend}.get(settings.EMAIL_NOTIFICATION_BACKEND, ConsoleBackend)()
+    return {"brevo": BrevoEmailBackend, "smtp": SmtpEmailBackend}.get(settings.EMAIL_NOTIFICATION_BACKEND, ConsoleBackend)()
 
 
 # --- Dispatch --------------------------------------------------------------------

@@ -269,6 +269,16 @@ def test_savvy_backend_raises_on_gateway_rejection(settings):
             SavvySmsBackend().send_sms("+254712345678", "hello")
 
 
+def test_smtp_backend_sends_from_clinic_name(settings, mailoutbox):
+    from clinic.services.notifications import SmtpEmailBackend
+
+    settings.CLINIC_NAME, settings.EMAIL_HOST_USER = "Tiba Clinic", "clinic@example.com"
+    SmtpEmailBackend().send_email("pat@example.com", "Pat", "Booked", "hello")
+    [msg] = mailoutbox
+    assert msg.from_email == "Tiba Clinic <clinic@example.com>"
+    assert msg.to == ["pat@example.com"] and msg.subject == "Booked" and msg.body == "hello"
+
+
 @pytest.mark.django_db
 class TestAppointmentDetail:
     def test_owner_can_view_with_token(self, api, booked):
