@@ -135,7 +135,10 @@ request would remove that, at the cost of an SMS per lookup. It's the natural ne
 - **Sent after the database commit, never inside it.** A provider outage is logged and
   never rolls back or fails a booking.
 - **Pluggable backends** chosen by environment variable: `console` (logs only — the
-  default, and always used in tests), Brevo for email, and an SMS provider.
+  default, and always used in tests), Savvy for SMS, and SMTP for email (Gmail with an app
+  password in production; a Brevo HTTP backend also exists). Email goes out under the name
+  "Tiba Clinic". A real clinic would send from its own domain with SPF/DKIM set up; this
+  assessment has no domain of its own, so it uses a Gmail account.
 - **No links in SMS.** Without a registered sender ID, messages go out on the provider's
   shared sender, where carriers filter links more aggressively. A branded sender ID needs
   registration with the network operator and is a go-live task, not a code task.
